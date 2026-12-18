@@ -1,0 +1,35 @@
+# Secrets & Environment Variables
+.env
+.env.*
+
+# ROS 2 / colcon workspace artifacts
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# C++ / CMake
+CMakeFiles/
+CMakeCache.txt
+*.o
+*.so
+*.a
+
+# Gazebo / Temporary audio or log files
+*.wav
+*.log
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
+*.swo
+*~
