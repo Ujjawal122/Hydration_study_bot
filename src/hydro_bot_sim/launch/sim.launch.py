@@ -5,34 +5,31 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import IfElseSubstitution, LaunchConfiguration
 from launch_ros.actions import Node
-
-
-def _load_dotenv():
-    """Load key=value pairs from workspace .env into os.environ if not already set."""
-    pkg_share = get_package_share_directory('hydro_bot_sim')
-    candidates = [
-        os.path.join(os.getcwd(), '.env'),
-        os.path.abspath(os.path.join(pkg_share, '..', '..', '..', '..', '.env')),
-    ]
-    for env_path in candidates:
-        if os.path.isfile(env_path):
-            with open(env_path, 'r', encoding='utf-8') as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith('#') or '=' not in line:
-                        continue
-                    key, val = line.split('=', 1)
-                    key = key.strip()
-                    val = val.strip().strip('"').strip("'")
-                    if key and val and key not in os.environ:
-                        os.environ[key] = val
-            break
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
-    _load_dotenv()
+    # AI and speech load their own credentials only when enabled.
+    options = [
+        ('gui', 'true', 'Show the Gazebo window'),
+        ('enable_display', 'true', 'Show the PyQt dashboard'),
+        ('enable_ai', 'false', 'Enable Groq study answers'),
+        ('enable_voice', 'false', 'Enable microphone and spoken alerts'),
+    ]
+    arguments = [
+        DeclareLaunchArgument(name, default_value=default, choices=['true', 'false'],
+                              description=description)
+        for name, default, description in options
+    ]
+    arguments.extend([
+        DeclareLaunchArgument('study_duration_sec', default_value='1500',
+                              description='Study period in positive simulation seconds'),
+        DeclareLaunchArgument('hydration_interval_sec', default_value='1800',
+                              description='Reminder interval in positive simulation seconds'),
+    ])
+    server_flags = IfElseSubstitution(LaunchConfiguration('gui'), '', '-s ')
     pkg_share = get_package_share_directory('hydro_bot_sim')
     pkg_ros_gz_sim = get_package_share_directory('ros_gz_sim')
 
@@ -47,7 +44,7 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(
             os.path.join(pkg_ros_gz_sim, 'launch', 'gz_sim.launch.py')
         ),
-        launch_arguments={'gz_args': f'-r {world_file}'}.items(),
+        launch_arguments={'gz_args': ['-r ', server_flags, world_file]}.items(),
     )
 
     # Publish robot TF tree from URDF
@@ -79,11 +76,12 @@ def generate_launch_description():
     gz_bridge = Node(
         package='ros_gz_bridge',
         executable='parameter_bridge',
+        remappings=[('/cmd_vel', '/hydrobot/safe_cmd_vel')],
         output='screen',
         arguments=[
             '/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist',
             '/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
-            '/tf@tf2_msgs/msg/TFMessage[gz.msgs.TFMessage',
+            '/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V',
             '/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
             '/cliff_front@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
             '/front_scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
@@ -91,7 +89,7 @@ def generate_launch_description():
         ],
     )
 
-    # Desk safety & patrol controller
+    # Always gate drive commands before they reach Gazebo
     desk_patrol_node = Node(
         package='hydro_bot_sim',
         executable='desk_patrol_node.py',
@@ -104,20 +102,20 @@ def generate_launch_description():
         package='hydro_bot_sim',
         executable='hydration_study_node.py',
         output='screen',
-        parameters=[{'use_sim_time': True}],
-    )
-
-    enable_display = LaunchConfiguration('enable_display')
-    declare_enable_display = DeclareLaunchArgument(
-        'enable_display',
-        default_value='true',
-        description='Launch the PyQt6 robot display dashboard',
+        parameters=[{
+            'use_sim_time': True,
+            'study_duration_sec': ParameterValue(
+                LaunchConfiguration('study_duration_sec'), value_type=int),
+            'hydration_interval_sec': ParameterValue(
+                LaunchConfiguration('hydration_interval_sec'), value_type=int),
+        }],
     )
 
     # AI Study Q&A node (Groq API)
     ai_study_qa_node = Node(
         package='hydro_bot_sim',
         executable='ai_study_qa_node.py',
+        condition=IfCondition(LaunchConfiguration('enable_ai')),
         output='screen',
         parameters=[{'use_sim_time': True}],
     )
@@ -126,6 +124,7 @@ def generate_launch_description():
     speech_io_node = Node(
         package='hydro_bot_sim',
         executable='speech_io_node.py',
+        condition=IfCondition(LaunchConfiguration('enable_voice')),
         output='screen',
         parameters=[{'use_sim_time': True}],
     )
@@ -135,12 +134,12 @@ def generate_launch_description():
         package='hydro_bot_sim',
         executable='robot_display_node.py',
         output='screen',
-        condition=IfCondition(enable_display),
+        condition=IfCondition(LaunchConfiguration('enable_display')),
         parameters=[{'use_sim_time': True}],
     )
 
     return LaunchDescription([
-        declare_enable_display,
+        *arguments,
         gz_sim,
         robot_state_publisher,
         spawn_robot,

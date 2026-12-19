@@ -266,6 +266,7 @@
   <!-- Cliff Lidar Sensor (5-ray fan across front width to catch angled table edges) -->
   <gazebo reference="cliff_sensor_front">
     <sensor name="cliff_lidar" type="gpu_lidar">
+      <frame_id>cliff_sensor_front</frame_id>
       <topic>cliff_front</topic>
       <update_rate>30</update_rate>
       <lidar>
@@ -296,6 +297,7 @@
   <!-- Front Obstacle Lidar Sensor -->
   <gazebo reference="front_sensor">
     <sensor name="front_lidar" type="gpu_lidar">
+      <frame_id>front_sensor</frame_id>
       <topic>front_scan</topic>
       <update_rate>15</update_rate>
       <lidar>

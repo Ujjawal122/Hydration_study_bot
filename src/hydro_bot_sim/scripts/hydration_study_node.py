@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import String, Float32, Bool
 
 class HydrationStudyNode(Node):
@@ -17,9 +19,11 @@ class HydrationStudyNode(Node):
             Float32, '/bottle_weight_grams', self.weight_callback, 10
         )
 
-        # Timers & Thresholds (Scaled to seconds for fast Gazebo testing)
-        self.study_duration_sec = 1500       # 25 min Pomodoro (use 30s to test)
-        self.hydration_interval_sec = 1800   # 30 min reminder (use 15s to test)
+        # Read once at startup. The launch file selects the simulation clock.
+        self.study_duration_sec = self.declare_parameter('study_duration_sec', 1500).value
+        self.hydration_interval_sec = self.declare_parameter('hydration_interval_sec', 1800).value
+        if min(self.study_duration_sec, self.hydration_interval_sec) <= 0:
+            raise ValueError('Study and hydration intervals must be positive seconds')
         self.elapsed_study = 0
         self.elapsed_hydration = 0
 
@@ -74,11 +78,16 @@ class HydrationStudyNode(Node):
             self.get_logger().warning('HYDRATION DUE: Nudging user on desk!')
 
 def main(args=None):
-    rclpy.init(args=args)
-    node = HydrationStudyNode()
-    rclpy.spin(node)
-    node.destroy_node()
-    rclpy.shutdown()
+    try:
+        with rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.SIGTERM):
+            node = HydrationStudyNode()
+            try:
+                rclpy.spin(node)
+            finally:
+                node.destroy_node()
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+
 
 if __name__ == '__main__':
     main()

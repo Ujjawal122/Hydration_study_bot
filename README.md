@@ -1,6 +1,6 @@
 # HydroBot (`hydration_bot_ws`)
 
-HydroBot is a ROS 2 + Gazebo Sim desktop companion robot designed to patrol a study desk safely (avoiding table edges and desk clutter like a laptop, notebook, and coffee mug), remind you to stay hydrated and take Pomodoro study breaks, and answer study questions via the **Groq API** with a **PyQt6** screen dashboard.
+HydroBot is a ROS 2 + Gazebo Sim desktop companion robot designed to test sensor-gated forward motion on a study desk, remind you to stay hydrated and take Pomodoro study breaks, and answer study questions via the **Groq API** with a **PyQt6** screen dashboard.
 
 ---
 
@@ -20,7 +20,7 @@ hydration_bot_ws/
     ├── worlds/
     │   └── study_desk.sdf                  # Study table (top z=0.75m), laptop, notebook, coffee mug
     └── scripts/
-        ├── desk_patrol_node.py             # Cliff recovery, obstacle avoidance, & hydration nudge motion
+        ├── desk_patrol_node.py             # Idle-by-default motion gate and watchdog
         ├── hydration_study_node.py         # Pomodoro & water intake state machine
         ├── ai_study_qa_node.py             # Groq Chat Completions Q&A node
         ├── speech_io_node.py               # Optional Whisper STT & TTS playback node
@@ -31,7 +31,7 @@ hydration_bot_ws/
 
 ## Setup & Build
 
-### 1. Configure your Groq API Key
+### 1. Optional Groq API key for AI or transcription
 Create or edit `.env` in the workspace root (`/home/ujjaw/hydration_bot_ws/.env`):
 
 ```env
@@ -42,7 +42,8 @@ GROQ_API_KEY=gsk_your_actual_groq_api_key_here
 
 ### 2. Build the Workspace
 ```bash
-cd /home/ujjaw/hydration_bot_ws
+source /opt/ros/lyrical/setup.bash
+cd ~/hydration_bot_ws
 colcon build --symlink-install
 source install/setup.bash
 ```
@@ -53,15 +54,26 @@ source install/setup.bash
 
 ## Running the Project
 
-### Full Simulation + AI + PyQt6 Dashboard
+### Step 1 — Stationary offline simulation
+
+Read the [ROS 2 lab guide](STEP1.md) for sensor checks, RViz and troubleshooting.
+The default opens Gazebo and PyQt6. AI and speech are off. The motion controller starts idle. See the [Step 2 lab](STEP2.md) for movement and dropout tests.
+
 ```bash
-source /home/ujjaw/hydration_bot_ws/install/setup.bash
+source install/setup.bash
 ros2 launch hydro_bot_sim sim.launch.py
 ```
 
-To run headless without the PyQt6 dashboard:
+For server-only testing with short timers, run this instead.
+
 ```bash
-ros2 launch hydro_bot_sim sim.launch.py enable_display:=false
+ros2 launch hydro_bot_sim sim.launch.py gui:=false enable_display:=false study_duration_sec:=6 hydration_interval_sec:=9
+```
+
+To include chat and speech, use the following command. The robot stays stationary.
+
+```bash
+ros2 launch hydro_bot_sim sim.launch.py enable_ai:=true enable_voice:=true
 ```
 
 ### AI Study Q&A + PyQt6 Screen Only (No Gazebo)
@@ -83,11 +95,13 @@ ros2 run hydro_bot_sim robot_display_node.py
 
 | Topic | Type | Publisher(s) | Subscriber(s) | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| `/cmd_vel` | `geometry_msgs/Twist` | `desk_patrol_node` | Gazebo `DiffDrive` (via bridge) | Wheel velocity commands |
+| `/cmd_vel` | `geometry_msgs/Twist` | Test client | `desk_patrol_node` | Requested forward motion |
+| `/hydrobot/motion_status` | `std_msgs/String` | `desk_patrol_node` | CLI | Gate state |
+| `/hydrobot/safe_cmd_vel` | `geometry_msgs/Twist` | `desk_patrol_node` | Gazebo `DiffDrive` (via bridge) | Wheel velocity commands |
 | `/cliff_front` | `sensor_msgs/LaserScan` | Gazebo `cliff_lidar` | `desk_patrol_node` | 5-ray downward cliff detection |
 | `/front_scan` | `sensor_msgs/LaserScan` | Gazebo `front_lidar` | `desk_patrol_node` | Low forward scan for laptop/mug/book |
 | `/bottle_weight_grams` | `std_msgs/Float32` | PyQt6 UI / CLI test | `hydration_study_node` | Simulated bottle load-cell reading |
-| `/hydrobot/trigger_nudge` | `std_msgs/Bool` | `hydration_study_node` | `desk_patrol_node`, `robot_display_node` | Triggers desk nudge & alert face |
+| `/hydrobot/trigger_nudge` | `std_msgs/Bool` | `hydration_study_node` | `robot_display_node` | Dashboard alert only |
 | `/hydrobot/display_alert` | `std_msgs/String` | `hydration_study_node` | `robot_display_node`, `speech_io_node` | Hydration & study break alerts |
 | `/hydrobot/hydration_log` | `std_msgs/String` | `hydration_study_node` | `robot_display_node` | Sip volume & remaining water log |
 | `/hydrobot/user_question` | `std_msgs/String` | `robot_display_node`, `speech_io_node` | `ai_study_qa_node`, `robot_display_node` | Study question input |

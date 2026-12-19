@@ -1,0 +1,37 @@
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Fixed Frame: base_footprint
+  Displays:
+    - Class: rviz_default_plugins/TF
+      Name: Robot frames
+      Enabled: true
+      Marker Scale: 0.12
+    - Class: rviz_default_plugins/LaserScan
+      Name: Front
+      Enabled: true
+      Topic:
+        Value: /front_scan
+        Reliability Policy: Best Effort
+      Color Transformer: FlatColor
+      Color: 50; 230; 100
+      Size (m): 0.008
+    - Class: rviz_default_plugins/LaserScan
+      Name: Desk
+      Enabled: true
+      Topic:
+        Value: /cliff_front
+        Reliability Policy: Best Effort
+      Color Transformer: FlatColor
+      Color: 255; 130; 30
+      Size (m): 0.006
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 0.85
+      Pitch: 0.45
+      Yaw: 1.1
+      Target Frame: <Fixed Frame>
+Window Geometry:
+  Width: 850
+  Height: 650
