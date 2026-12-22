@@ -1,6 +1,6 @@
 # Step 2 — Follow a velocity request through ROS 2
 
-The robot starts idle. The old enable_patrol flag and automatic roaming are gone. Hydration alerts still reach the display, but cannot move the wheels. The model retains its matched 35 mm wheel radius and 0.20 m wheel separation.
+The robot starts idle. The old enable_patrol flag and automatic roaming are gone. Leave enable_approach at its default false for this lab so reminders only reach the display. The model retains its matched 35 mm wheel radius and 0.20 m wheel separation.
 
 ## How the command reaches Gazebo
 

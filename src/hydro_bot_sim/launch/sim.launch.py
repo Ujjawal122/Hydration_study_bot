@@ -15,6 +15,7 @@ def generate_launch_description():
     options = [
         ('gui', 'true', 'Show the Gazebo window'),
         ('enable_display', 'true', 'Show the PyQt dashboard'),
+        ('enable_approach', 'false', 'Allow one short forward request after an ignored reminder'),
         ('enable_ai', 'false', 'Enable Groq study answers'),
         ('enable_voice', 'false', 'Enable microphone and spoken alerts'),
     ]
@@ -24,6 +25,10 @@ def generate_launch_description():
         for name, default, description in options
     ]
     arguments.extend([
+        DeclareLaunchArgument('reminder_wait_sec', default_value='30',
+                              description='Seconds to wait before escalating once'),
+        DeclareLaunchArgument('snooze_sec', default_value='300',
+                              description='Seconds until the next snoozed reminder'),
         DeclareLaunchArgument('study_duration_sec', default_value='1500',
                               description='Study period in positive simulation seconds'),
         DeclareLaunchArgument('hydration_interval_sec', default_value='1800',
@@ -104,6 +109,11 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'use_sim_time': True,
+            'enable_approach': ParameterValue(
+                LaunchConfiguration('enable_approach'), value_type=bool),
+            'reminder_wait_sec': ParameterValue(
+                LaunchConfiguration('reminder_wait_sec'), value_type=int),
+            'snooze_sec': ParameterValue(LaunchConfiguration('snooze_sec'), value_type=int),
             'study_duration_sec': ParameterValue(
                 LaunchConfiguration('study_duration_sec'), value_type=int),
             'hydration_interval_sec': ParameterValue(

@@ -83,7 +83,7 @@ If graphics access fails, try prefixing the simulator command with `LIBGL_ALWAYS
 
 ## 5. Predict and compare
 
-Try setting study_duration_sec to 12 and leave hydration_interval_sec at 9. Predict which alert arrives first, then compare with the event stream. In this version both alerts share a state variable. Once water is due, a study alert can cause an extra water alert in the same tick. This is a known limitation for the reminder phase. Leave /cmd_vel idle.
+Try setting study_duration_sec to 12 and leave hydration_interval_sec at 9. Predict which alert arrives first, then compare with the event stream. After Step 4, the study alert at 12 s should leave the pending water reminder unchanged. Leave /cmd_vel idle.
 
 In a five-second sample we received 76 front scans, 152 cliff scans and 251 odometry messages. The middle cliff ray read 0.039 m. The outer rays read 0.052 and 0.049 m. For a flat table the expected outer distance is approximately 0.04 / cos(0.7) = 0.052 m. This agreement checks the downward orientation at spawn. It does not test behavior at an actual edge.
 

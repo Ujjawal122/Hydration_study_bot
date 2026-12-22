@@ -54,6 +54,10 @@ source install/setup.bash
 
 ## Running the Project
 
+See [Step 4](STEP4.md) for Snooze and the ignored-reminder experiment. Reminder movement is opt-in and limited to a brief straight request.
+
+See the [Step 3 scale lab](STEP3.md) for bottle controls, noise filtering and the two-sip ROS replay. Use the dashboard or replay tool as the sole weight publisher.
+
 ### Step 1 — Stationary offline simulation
 
 Read the [ROS 2 lab guide](STEP1.md) for sensor checks, RViz and troubleshooting.
@@ -95,13 +99,16 @@ ros2 run hydro_bot_sim robot_display_node.py
 
 | Topic | Type | Publisher(s) | Subscriber(s) | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| `/cmd_vel` | `geometry_msgs/Twist` | Test client | `desk_patrol_node` | Requested forward motion |
-| `/hydrobot/motion_status` | `std_msgs/String` | `desk_patrol_node` | CLI | Gate state |
+| `/cmd_vel` | `geometry_msgs/Twist` | Test client or optional hydration approach | `desk_patrol_node` | Requested forward motion |
+| `/hydrobot/motion_status` | `std_msgs/String` | `desk_patrol_node` | CLI, hydration controller | Gate state |
 | `/hydrobot/safe_cmd_vel` | `geometry_msgs/Twist` | `desk_patrol_node` | Gazebo `DiffDrive` (via bridge) | Wheel velocity commands |
 | `/cliff_front` | `sensor_msgs/LaserScan` | Gazebo `cliff_lidar` | `desk_patrol_node` | 5-ray downward cliff detection |
 | `/front_scan` | `sensor_msgs/LaserScan` | Gazebo `front_lidar` | `desk_patrol_node` | Low forward scan for laptop/mug/book |
 | `/bottle_weight_grams` | `std_msgs/Float32` | PyQt6 UI / CLI test | `hydration_study_node` | Simulated bottle load-cell reading |
+| `/hydrobot/stable_weight_grams` | `std_msgs/Float32` | `hydration_study_node` | PyQt6 UI | Confirmed gross weight or zero while lifted |
 | `/hydrobot/trigger_nudge` | `std_msgs/Bool` | `hydration_study_node` | `robot_display_node` | Dashboard alert only |
+| `/hydrobot/snooze` | `std_msgs/Bool` | Dashboard | Hydration controller | Postpone the active reminder |
+| `/hydrobot/reminder_state` | `std_msgs/String` | Hydration controller | Dashboard | IDLE, WAIT, APPROACH or STOP |
 | `/hydrobot/display_alert` | `std_msgs/String` | `hydration_study_node` | `robot_display_node`, `speech_io_node` | Hydration & study break alerts |
 | `/hydrobot/hydration_log` | `std_msgs/String` | `hydration_study_node` | `robot_display_node` | Sip volume & remaining water log |
 | `/hydrobot/user_question` | `std_msgs/String` | `robot_display_node`, `speech_io_node` | `ai_study_qa_node`, `robot_display_node` | Study question input |

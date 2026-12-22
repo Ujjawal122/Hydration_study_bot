@@ -1,15 +1,66 @@
 #!/usr/bin/env python3
+from collections import deque
+from statistics import median
+import time
+
 import rclpy
+from geometry_msgs.msg import Twist
+from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import String, Float32, Bool
 
+
+class BottleScale:
+    """Confirm lift and return from consecutive load-cell samples."""
+    TARE = 200.0
+    FULL = 750.0
+    TOLERANCE = 4.0
+    MIN_SIP = 20.0
+
+    def __init__(self):
+        self.samples = deque(maxlen=3)
+        self.last_time = None
+        self.baseline = None
+        self.lifted = False
+
+    def read(self, grams, now):
+        """Return (confirmed weight or None, new sip in ml)."""
+        if self.last_time is not None and now - self.last_time > 0.5:
+            self.samples.clear()
+        self.last_time = now
+        # Reject impossible loads and partial contact during placement.
+        if not (0 <= grams < 100 or self.TARE - self.TOLERANCE <= grams <= self.FULL + self.TOLERANCE):
+            self.samples.clear()
+            return None, 0.0
+
+        self.samples.append(grams)
+        if len(self.samples) < 3 or max(self.samples) - min(self.samples) > self.TOLERANCE:
+            return None, 0.0
+
+        weight = median(self.samples)
+        if weight < 100:
+            self.lifted = True
+            return 0.0, 0.0
+
+        weight = min(self.FULL, max(self.TARE, weight))
+        sip = 0.0
+        if self.lifted and self.baseline is not None:
+            difference = self.baseline - weight
+            if difference >= self.MIN_SIP:
+                sip = difference
+        # A stable refill on the stand also becomes the next reference.
+        self.baseline = weight
+        self.lifted = False
+        return weight, sip
+
+
 class HydrationStudyNode(Node):
     def __init__(self):
         super().__init__('hydration_study_node')
 
-        # Publishers (to Display UI, Motion Nudge, and Hydration Logs)
+        # The nudge topic controls only the dashboard face.
         self.ui_pub = self.create_publisher(String, '/hydrobot/display_alert', 10)
         self.nudge_pub = self.create_publisher(Bool, '/hydrobot/trigger_nudge', 10)
         self.log_pub = self.create_publisher(String, '/hydrobot/hydration_log', 10)
@@ -22,60 +73,123 @@ class HydrationStudyNode(Node):
         # Read once at startup. The launch file selects the simulation clock.
         self.study_duration_sec = self.declare_parameter('study_duration_sec', 1500).value
         self.hydration_interval_sec = self.declare_parameter('hydration_interval_sec', 1800).value
-        if min(self.study_duration_sec, self.hydration_interval_sec) <= 0:
-            raise ValueError('Study and hydration intervals must be positive seconds')
-        self.elapsed_study = 0
-        self.elapsed_hydration = 0
+        self.wait_sec = self.declare_parameter('reminder_wait_sec', 30).value
+        self.snooze_sec = self.declare_parameter('snooze_sec', 300).value
+        enabled = self.declare_parameter('enable_approach', False).value
+        if min(self.study_duration_sec, self.hydration_interval_sec, self.wait_sec, self.snooze_sec) <= 0:
+            raise ValueError('All timer intervals must be positive seconds')
 
-        # Bottle tracking state
-        self.baseline_weight = 750.0         # Full bottle + bottle weight (grams)
-        self.bottle_lifted = False
-        self.state = 'STUDY_FOCUS'
+        self.scale = BottleScale()
+        self.stable_pub = self.create_publisher(Float32, '/hydrobot/stable_weight_grams', 1)
+        self.phase_pub = self.create_publisher(String, '/hydrobot/reminder_state', 1)
+        self.create_subscription(Bool, '/hydrobot/snooze', self.snooze, 1)
+        self.drive = self.create_publisher(Twist, '/cmd_vel', 1) if enabled else None
+        if enabled:
+            self.create_subscription(String, '/hydrobot/motion_status', self.motion, 1)
+        self.motion_state = None
+        self.motion_at = self.bottle_at = float('-inf')
+        self.phase = 'IDLE'
+        now = self.seconds()
+        self.study_due = now + self.study_duration_sec
+        self.deadline = now + self.hydration_interval_sec
+        self.next_report = 0.0
+        # Simulation time schedules reminders. Steady time bounds each movement.
+        self.timer = self.create_timer(0.05, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
 
-        # 1 Hz state machine loop
-        self.timer = self.create_timer(1.0, self.tick)
-        self.get_logger().info('HydroBot Hydration & Study State Machine Started!')
+    def seconds(self):
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    def set_phase(self, phase):
+        self.phase = phase
+        self.phase_pub.publish(String(data=phase))
+
+    def motion(self, msg):
+        self.motion_state = msg.data
+        self.motion_at = time.monotonic()
+        if self.phase == 'APPROACH' and msg.data not in ('IDLE', 'FORWARD'):
+            self.stop('Approach canceled. Check the path and sensors.')
+
+    def stop(self, alert):
+        if self.phase == 'APPROACH':
+            self.drive.publish(Twist())
+        self.set_phase('STOP')
+        self.ui_pub.publish(String(data=alert))
+
+    def reset(self, delay):
+        if self.phase == 'APPROACH':
+            self.drive.publish(Twist())
+        self.deadline = self.seconds() + delay
+        self.set_phase('IDLE')
+        self.nudge_pub.publish(Bool(data=False))
+
+    def snooze(self, msg):
+        if msg.data and self.phase != 'IDLE':
+            self.reset(self.snooze_sec)
+            self.ui_pub.publish(String(data=f'Water reminder snoozed for {self.snooze_sec} seconds.'))
 
     def weight_callback(self, msg: Float32):
-        current_weight = msg.data
-
-        # Detect bottle lifted off the robot base (< 100g means empty slot)
-        if current_weight < 100.0 and not self.bottle_lifted:
-            self.bottle_lifted = True
-            self.get_logger().info('Bottle lifted! Waiting for sip completion...')
-
-        # Detect bottle placed back down
-        elif current_weight >= 100.0 and self.bottle_lifted:
-            self.bottle_lifted = False
-            drank_grams = max(0.0, self.baseline_weight - current_weight)
-            self.baseline_weight = current_weight
-
-            if drank_grams >= 20.0:  # ~20 ml minimum sip
-                self.elapsed_hydration = 0
-                self.state = 'STUDY_FOCUS'
-                self.nudge_pub.publish(Bool(data=False))
-                remaining_ml = max(0.0, current_weight - 200.0)
-                log_msg = f'Sip logged: {drank_grams:.0f} ml | Remaining: {remaining_ml:.0f} ml'
-                self.log_pub.publish(String(data=log_msg))
-                self.ui_pub.publish(String(data=f'Great job! {log_msg}'))
-                self.get_logger().info(log_msg)
+        now = time.monotonic()
+        weight, sip = self.scale.read(msg.data, now)
+        # Withdraw permission immediately, without waiting for three zero readings.
+        if weight is None or weight <= self.scale.TARE:
+            self.bottle_at = float('-inf')
+            if self.phase == 'APPROACH':
+                self.stop('Approach canceled. Check the bottle.')
+        else:
+            self.bottle_at = now
+        if weight is None:
+            return
+        self.stable_pub.publish(Float32(data=weight))
+        if not sip:
+            return
+        self.reset(self.hydration_interval_sec)
+        remaining = weight - self.scale.TARE
+        log_msg = f'Sip logged: {sip:.0f} ml | Remaining: {remaining:.0f} ml'
+        self.log_pub.publish(String(data=log_msg))
+        self.ui_pub.publish(String(data=f'Great job! {log_msg}'))
+        self.get_logger().info(log_msg)
 
     def tick(self):
-        self.elapsed_study += 1
-        self.elapsed_hydration += 1
-
-        # Check Study Break
-        if self.elapsed_study >= self.study_duration_sec:
-            self.state = 'BREAK_TIME'
+        now, wall = self.seconds(), time.monotonic()
+        if wall >= self.next_report:
+            self.phase_pub.publish(String(data=self.phase))
+            self.next_report = wall + 1.0
+        if now >= self.study_due:
+            self.study_due = now + self.study_duration_sec
             self.ui_pub.publish(String(data='Study block complete! Take a 5-minute break.'))
-            self.elapsed_study = 0
 
-        # Check Hydration Due
-        if self.elapsed_hydration >= self.hydration_interval_sec and self.state != 'HYDRATION_DUE':
-            self.state = 'HYDRATION_DUE'
-            self.ui_pub.publish(String(data='Time to drink water! Take a sip to reset timer.'))
+        if self.phase == 'IDLE' and now >= self.deadline:
+            self.ui_pub.publish(String(data='Time to drink water. Take a sip or press Snooze.'))
             self.nudge_pub.publish(Bool(data=True))
-            self.get_logger().warning('HYDRATION DUE: Nudging user on desk!')
+            self.deadline = now + self.wait_sec
+            self.set_phase('WAIT')
+            return
+
+        if self.phase == 'WAIT' and now >= self.deadline:
+            if self.drive is None:
+                self.stop('Water reminder. Please take a sip or press Snooze.')
+                return
+            if self.motion_state != 'IDLE':
+                self.stop('Approach skipped. Motion controller unavailable or busy.')
+                return
+        elif self.phase != 'APPROACH':
+            return
+        if wall - self.bottle_at > 0.5:
+            self.stop('Approach canceled. Check the bottle or scale.')
+        elif wall - self.motion_at > 0.25 or self.count_publishers('/cmd_vel') != 1:
+            self.stop('Approach canceled. Check the controller and command sources.')
+        elif self.phase == 'WAIT':
+            self.approach_start = wall
+            self.approach_sim_start = now
+            self.set_phase('APPROACH')
+        elif wall - self.approach_start >= 1.0 or now - self.approach_sim_start >= 1.0:
+            self.stop('Water reminder. Please take a sip or press Snooze.')
+
+        if self.phase == 'APPROACH':
+            request = Twist()
+            request.linear.x = 0.03
+            self.drive.publish(request)
+
 
 def main(args=None):
     try:

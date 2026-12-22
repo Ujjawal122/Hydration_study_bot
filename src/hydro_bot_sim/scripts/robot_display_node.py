@@ -29,9 +29,14 @@ class RobotDisplayNode(Node):
         # Publishers
         self.question_pub = self.create_publisher(String, '/hydrobot/user_question', 10)
         self.mic_pub = self.create_publisher(Bool, '/hydrobot/mic_trigger', 10)
+        self.snooze_pub = self.create_publisher(Bool, '/hydrobot/snooze', 1)
+        self.create_subscription(String, '/hydrobot/reminder_state',
+                                 lambda msg: self.ui.show_phase(msg.data), 1)
         self.weight_pub = self.create_publisher(Float32, '/bottle_weight_grams', 10)
 
         # Subscribers
+        self.create_subscription(Float32, '/hydrobot/stable_weight_grams',
+                                 lambda msg: self.ui.confirm_weight(msg.data), 1)
         self.create_subscription(String, '/hydrobot/display_alert', self.on_alert, 10)
         self.create_subscription(String, '/hydrobot/hydration_log', self.on_hydration_log, 10)
         self.create_subscription(Bool, '/hydrobot/trigger_nudge', self.on_nudge, 10)
@@ -73,6 +78,7 @@ class HydroBotScreen(QMainWindow):
         self.resize(620, 680)
         self.simulated_weight = 750.0
         self.ros_node = None
+        self.on_stand = True
 
         self.setStyleSheet("""
             QMainWindow, QWidget { background-color: #12161f; color: #e6edf3; }
@@ -134,16 +140,27 @@ class HydroBotScreen(QMainWindow):
         self.alert_label.setObjectName('AlertBox')
         self.alert_label.setWordWrap(True)
         layout.addWidget(self.alert_label)
+        reminder_row = QHBoxLayout()
+        self.phase_label = QLabel('Water reminder · Idle')
+        self.snooze_btn = QPushButton('Snooze')
+        self.snooze_btn.setEnabled(False)
+        self.snooze_btn.clicked.connect(self.snooze)
+        reminder_row.addWidget(self.phase_label)
+        reminder_row.addWidget(self.snooze_btn)
+        layout.addLayout(reminder_row)
 
         self.hydration_label = QLabel('Hydration: 550 ml remaining (750 g total)')
         self.hydration_label.setStyleSheet('color: #8b9bb4; font-size: 12px;')
         layout.addWidget(self.hydration_label)
 
+        self.scale_label = QLabel('Scale settling…')
+        layout.addWidget(self.scale_label)
+
         # Simulated Load-Cell Test Controls
         sim_row = QHBoxLayout()
         lift_btn = QPushButton('Lift Bottle (0g)')
         lift_btn.setObjectName('SecondaryBtn')
-        lift_btn.clicked.connect(lambda: self._publish_weight(0.0))
+        lift_btn.clicked.connect(lambda: self.set_load(False))
 
         sip_btn = QPushButton('Place After Sip (-50g)')
         sip_btn.setObjectName('SecondaryBtn')
@@ -151,7 +168,9 @@ class HydroBotScreen(QMainWindow):
 
         refill_btn = QPushButton('Refill (750g)')
         refill_btn.setObjectName('SecondaryBtn')
-        refill_btn.clicked.connect(lambda: self._reset_weight(750.0))
+        refill_btn.clicked.connect(self._refill)
+        self.scale_buttons = (lift_btn, sip_btn, refill_btn)
+        self.set_load(True)
 
         sim_row.addWidget(lift_btn)
         sim_row.addWidget(sip_btn)
@@ -188,6 +207,9 @@ class HydroBotScreen(QMainWindow):
 
     def attach_node(self, node: RobotDisplayNode):
         self.ros_node = node
+        self.scale_timer = QTimer(self)
+        self.scale_timer.timeout.connect(self.publish_weight)
+        self.scale_timer.start(100)
 
     def _send_question(self):
         text = self.input_field.text().strip()
@@ -200,17 +222,43 @@ class HydroBotScreen(QMainWindow):
         if self.ros_node:
             self.ros_node.mic_pub.publish(Bool(data=True))
 
-    def _publish_weight(self, grams: float):
-        if self.ros_node:
-            self.ros_node.weight_pub.publish(Float32(data=float(grams)))
+    def set_load(self, on_stand):
+        self.on_stand = on_stand
+        self.scale_label.setText('Scale settling…')
+        for button in self.scale_buttons:
+            button.setEnabled(False)
+
+    def publish_weight(self):
+        grams = self.simulated_weight if self.on_stand else 0.0
+        self.ros_node.weight_pub.publish(Float32(data=grams))
+
+    def confirm_weight(self, grams):
+        if grams != (self.simulated_weight if self.on_stand else 0.0):
+            return
+        lift, sip, refill = self.scale_buttons
+        lift.setEnabled(self.on_stand)
+        sip.setEnabled(not self.on_stand)
+        refill.setEnabled(not self.on_stand or grams < 750)
+        self.scale_label.setText(f'Scale stable · {grams:.0f} g' if grams else 'Bottle lifted')
 
     def _simulate_sip(self):
         self.simulated_weight = max(200.0, self.simulated_weight - 50.0)
-        self._publish_weight(self.simulated_weight)
+        self.set_load(True)
 
-    def _reset_weight(self, grams: float):
-        self.simulated_weight = grams
-        self._publish_weight(grams)
+    def _refill(self):
+        self.simulated_weight = 750.0
+        self.hydration_label.setText('Hydration: 550 ml remaining (750 g total)')
+        self.set_load(True)
+
+    def show_phase(self, phase):
+        labels = {'IDLE': 'Idle', 'WAIT': 'Waiting for a sip',
+                  'APPROACH': 'Approaching', 'STOP': 'Stopped · waiting for a sip'}
+        self.phase_label.setText(f'Water reminder · {labels.get(phase, phase)}')
+        self.snooze_btn.setEnabled(phase != 'IDLE')
+
+    def snooze(self):
+        self.snooze_btn.setEnabled(False)
+        self.ros_node.snooze_pub.publish(Bool(data=True))
 
     def set_alert(self, text: str):
         self.alert_label.setText(f'Alert: {text}')
