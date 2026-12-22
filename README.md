@@ -18,9 +18,11 @@ hydration_bot_ws/
     ├── urdf/
     │   └── hydo_bot.urdf                   # Differential-drive robot, display_screen, cliff & front lidars
     ├── worlds/
+    │   ├── study_room.sdf                  # Floor route to the green chair stop
     │   └── study_desk.sdf                  # Study table (top z=0.75m), laptop, notebook, coffee mug
     └── scripts/
         ├── desk_patrol_node.py             # Idle-by-default motion gate and watchdog
+        ├── waypoint.py                     # Chair waypoint and odometry feedback
         ├── hydration_study_node.py         # Pomodoro & water intake state machine
         ├── ai_study_qa_node.py             # Groq Chat Completions Q&A node
         ├── speech_io_node.py               # Optional Whisper STT & TTS playback node
@@ -54,7 +56,7 @@ source install/setup.bash
 
 ## Running the Project
 
-See [Step 4](STEP4.md) for Snooze and the ignored-reminder experiment. Reminder movement is opt-in and limited to a brief straight request.
+See [Step 5](STEP5.md) for floor navigation to the chair. The default desk world keeps the [Step 4](STEP4.md) short approach. Both require enable_approach:=true for reminder motion.
 
 See the [Step 3 scale lab](STEP3.md) for bottle controls, noise filtering and the two-sip ROS replay. Use the dashboard or replay tool as the sole weight publisher.
 
@@ -99,6 +101,7 @@ ros2 run hydro_bot_sim robot_display_node.py
 
 | Topic | Type | Publisher(s) | Subscriber(s) | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
+| `/odom` | `nav_msgs/Odometry` | Gazebo via bridge | Room waypoint controller | Estimated position and heading |
 | `/cmd_vel` | `geometry_msgs/Twist` | Test client or optional hydration approach | `desk_patrol_node` | Requested forward motion |
 | `/hydrobot/motion_status` | `std_msgs/String` | `desk_patrol_node` | CLI, hydration controller | Gate state |
 | `/hydrobot/safe_cmd_vel` | `geometry_msgs/Twist` | `desk_patrol_node` | Gazebo `DiffDrive` (via bridge) | Wheel velocity commands |

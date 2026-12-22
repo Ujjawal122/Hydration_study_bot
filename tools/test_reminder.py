@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/hydro_bot_sim/scripts'))
 from hydration_study_node import BottleScale, HydrationStudyNode
+from geometry_msgs.msg import Twist
 from std_msgs.msg import Bool, Float32, String
 
 
@@ -30,6 +31,7 @@ class ReminderTest(unittest.TestCase):
         n.count_publishers = Mock(return_value=1)
         n.get_logger = Mock()
         n.scale = BottleScale()
+        n.navigator = None
         n.phase = 'IDLE'
         n.next_report = 0
         n.deadline = 10
@@ -119,6 +121,20 @@ class ReminderTest(unittest.TestCase):
         self.n.snooze(Bool(data=True))
         self.assertEqual(self.speeds(), [0.03, 0.])
         self.assertEqual(self.n.phase, 'IDLE')
+
+    def test_room_timeout_and_no_retry(self):
+        navigator = Mock()
+        navigator.command.return_value = (Twist(), None)
+        self.n.navigator = navigator
+        self.tick(12)
+        self.n.motion(String(data='TURNING'))
+        self.tick(14)
+        self.assertEqual(self.n.phase, 'APPROACH')
+        self.tick(42)
+        self.tick(45)
+        self.assertEqual(self.n.phase, 'STOP')
+        self.assertEqual(navigator.command.call_count, 2)
+        self.assertEqual(self.speeds()[-1], 0.)
 
     def test_offline_alert_only(self):
         self.n.drive = None

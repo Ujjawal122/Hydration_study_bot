@@ -13,9 +13,10 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description():
     # AI and speech load their own credentials only when enabled.
     options = [
+        ('room', 'false', 'Use the floor world and chair waypoint instead of the desk'),
         ('gui', 'true', 'Show the Gazebo window'),
         ('enable_display', 'true', 'Show the PyQt dashboard'),
-        ('enable_approach', 'false', 'Allow one short forward request after an ignored reminder'),
+        ('enable_approach', 'false', 'Allow one approach after an ignored reminder'),
         ('enable_ai', 'false', 'Enable Groq study answers'),
         ('enable_voice', 'false', 'Enable microphone and spoken alerts'),
     ]
@@ -38,13 +39,16 @@ def generate_launch_description():
     pkg_share = get_package_share_directory('hydro_bot_sim')
     pkg_ros_gz_sim = get_package_share_directory('ros_gz_sim')
 
-    world_file = os.path.join(pkg_share, 'worlds', 'study_desk.sdf')
+    room = LaunchConfiguration('room')
+    world_file = IfElseSubstitution(
+        room, os.path.join(pkg_share, 'worlds', 'study_room.sdf'),
+        os.path.join(pkg_share, 'worlds', 'study_desk.sdf'))
     urdf_file = os.path.join(pkg_share, 'urdf', 'hydo_bot.urdf')
 
     with open(urdf_file, 'r', encoding='utf-8') as f:
         robot_description = f.read()
 
-    # Launch Gazebo Sim with the study desk world
+    # Launch Gazebo Sim with the selected world
     gz_sim = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(pkg_ros_gz_sim, 'launch', 'gz_sim.launch.py')
@@ -63,7 +67,7 @@ def generate_launch_description():
         }],
     )
 
-    # Spawn hydro_bot on top of the study table (tabletop surface is at z = 0.75 m)
+    # Align the floor spawn with the odometry origin.
     spawn_robot = Node(
         package='ros_gz_sim',
         executable='create',
@@ -72,8 +76,8 @@ def generate_launch_description():
             '-name', 'hydro_bot',
             '-topic', 'robot_description',
             '-x', '0.0',
-            '-y', '-0.05',
-            '-z', '0.752',
+            '-y', IfElseSubstitution(room, '0.0', '-0.05'),
+            '-z', IfElseSubstitution(room, '0.002', '0.752'),
         ],
     )
 
@@ -99,7 +103,7 @@ def generate_launch_description():
         package='hydro_bot_sim',
         executable='desk_patrol_node.py',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        parameters=[{'use_sim_time': True, 'room': ParameterValue(room, value_type=bool)}],
     )
 
     # Hydration & study Pomodoro state machine
@@ -109,6 +113,7 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'use_sim_time': True,
+            'room': ParameterValue(room, value_type=bool),
             'enable_approach': ParameterValue(
                 LaunchConfiguration('enable_approach'), value_type=bool),
             'reminder_wait_sec': ParameterValue(

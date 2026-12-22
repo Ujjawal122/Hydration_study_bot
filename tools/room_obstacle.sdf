@@ -1,0 +1,14 @@
+<sdf version="1.8">
+  <model name="route_block">
+    <static>true</static>
+    <link name="crate">
+      <collision name="solid">
+        <geometry><box><size>0.10 0.35 0.20</size></box></geometry>
+      </collision>
+      <visual name="orange">
+        <geometry><box><size>0.10 0.35 0.20</size></box></geometry>
+        <material><ambient>1 0.25 0.05 1</ambient><diffuse>1 0.25 0.05 1</diffuse></material>
+      </visual>
+    </link>
+  </model>
+</sdf>

@@ -78,6 +78,23 @@ class TestMotion(unittest.TestCase):
         self.gate.request(self.cmd, 1., 1.)
         self.assertEqual(self.gate.output(1., 1.)[0], 0)
 
+    def test_turn_only_in_room_and_stop_on_fault(self):
+        self.move()
+        self.cmd.linear.x = 0.
+        self.cmd.angular.z = 1.
+        self.gate.request(self.cmd, 1., 1.)
+        self.assertEqual(self.gate.turn, 0.)
+        self.gate.room = True
+        self.gate.request(self.cmd, 1., 1.)
+        self.assertEqual(self.gate.output(1., 1.), (0., 'TURNING'))
+        self.assertEqual(self.gate.turn, 0.5)
+        self.scan('front', 0.2)
+        self.assertEqual(self.gate.turn, 0.)
+        self.scan('front')
+        self.gate.request(self.cmd, 1., 1.)
+        self.assertEqual(self.gate.output(1.26, 1.), (0., 'IDLE'))
+        self.assertEqual(self.gate.turn, 0.)
+
     def test_unsupported_commands(self):
         self.move()
         for speed in [-0.1, 0., math.nan, math.inf]:

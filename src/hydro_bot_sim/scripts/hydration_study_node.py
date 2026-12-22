@@ -5,6 +5,8 @@ import time
 
 import rclpy
 from geometry_msgs.msg import Twist
+from nav_msgs.msg import Odometry
+from waypoint import ChairWaypoint
 from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -84,6 +86,10 @@ class HydrationStudyNode(Node):
         self.phase_pub = self.create_publisher(String, '/hydrobot/reminder_state', 1)
         self.create_subscription(Bool, '/hydrobot/snooze', self.snooze, 1)
         self.drive = self.create_publisher(Twist, '/cmd_vel', 1) if enabled else None
+        room = self.declare_parameter('room', False).value
+        self.navigator = ChairWaypoint() if room and enabled else None
+        if self.navigator:
+            self.create_subscription(Odometry, '/odom', self.odometry, 1)
         if enabled:
             self.create_subscription(String, '/hydrobot/motion_status', self.motion, 1)
         self.motion_state = None
@@ -103,10 +109,13 @@ class HydrationStudyNode(Node):
         self.phase = phase
         self.phase_pub.publish(String(data=phase))
 
+    def odometry(self, msg):
+        self.navigator.update(msg, time.monotonic())
+
     def motion(self, msg):
         self.motion_state = msg.data
         self.motion_at = time.monotonic()
-        if self.phase == 'APPROACH' and msg.data not in ('IDLE', 'FORWARD'):
+        if self.phase == 'APPROACH' and msg.data not in ('IDLE', 'FORWARD', 'TURNING'):
             self.stop('Approach canceled. Check the path and sensors.')
 
     def stop(self, alert):
@@ -182,12 +191,21 @@ class HydrationStudyNode(Node):
             self.approach_start = wall
             self.approach_sim_start = now
             self.set_phase('APPROACH')
+        elif self.navigator:
+            if wall - self.approach_start >= 60 or now - self.approach_sim_start >= 30:
+                self.stop('Approach canceled. Chair waypoint timed out.')
         elif wall - self.approach_start >= 1.0 or now - self.approach_sim_start >= 1.0:
             self.stop('Water reminder. Please take a sip or press Snooze.')
 
         if self.phase == 'APPROACH':
-            request = Twist()
-            request.linear.x = 0.03
+            if self.navigator:
+                request, result = self.navigator.command(now, wall)
+                if result:
+                    self.stop(result)
+                    return
+            else:
+                request = Twist()
+                request.linear.x = 0.03
             self.drive.publish(request)
 
 

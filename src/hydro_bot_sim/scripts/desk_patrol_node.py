@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Forward-only simulation controller. Every request passes through the same gate."""
+"""Simulation controller with room-only in-place turns. Every request passes through the same gate."""
 import math
 import time
 
@@ -20,9 +20,10 @@ class MotionGate:
     MAX_SPEED = 0.05
     FRAMES = {'front': ('front_sensor', 15), 'cliff': ('cliff_sensor_front', 5)}
 
-    def __init__(self):
+    def __init__(self, room=False):
+        self.room = room
         self.scans = {}
-        self.speed = 0.0
+        self.speed = self.turn = 0.0
         self.last_request = 0.0
 
     def scan(self, name, msg, now, ros_time):
@@ -44,7 +45,7 @@ class MotionGate:
             clear = all(msg.range_min < r < min(0.12, msg.range_max) for r in msg.ranges)
         self.scans[name] = (now, stamp, valid and clear)
         if not (valid and clear):
-            self.speed = 0.0
+            self.speed = self.turn = 0.0
 
     def blocked(self, now, ros_time):
         for name in self.FRAMES:
@@ -58,10 +59,15 @@ class MotionGate:
         return None
 
     def request(self, msg, now, ros_time):
-        self.speed = 0.0
+        self.speed = self.turn = 0.0
         if self.blocked(now, ros_time):
             return
-        if any((msg.linear.y, msg.linear.z, msg.angular.x, msg.angular.y, msg.angular.z)):
+        if any((msg.linear.y, msg.linear.z, msg.angular.x, msg.angular.y)):
+            return
+        if msg.angular.z:
+            if self.room and msg.linear.x == 0 and math.isfinite(msg.angular.z):
+                self.turn = max(-0.5, min(0.5, msg.angular.z))
+                self.last_request = now
             return
         if math.isfinite(msg.linear.x) and msg.linear.x > 0:
             self.speed = min(msg.linear.x, self.MAX_SPEED)
@@ -70,14 +76,16 @@ class MotionGate:
     def output(self, now, ros_time):
         reason = self.blocked(now, ros_time)
         if reason or now - self.last_request >= self.COMMAND_TIMEOUT:
-            self.speed = 0.0
+            self.speed = self.turn = 0.0
+        if self.turn:
+            return 0.0, 'TURNING'
         return self.speed, reason or ('FORWARD' if self.speed else 'IDLE')
 
 
 class HydroBotDeskController(Node):
     def __init__(self):
         super().__init__('hydro_bot_desk_controller')
-        self.gate = MotionGate()
+        self.gate = MotionGate(self.declare_parameter('room', False).value)
         self.drive = self.create_publisher(Twist, '/hydrobot/safe_cmd_vel', 1)
         self.status = self.create_publisher(String, '/hydrobot/motion_status', 1)
         for name, topic in [('front', '/front_scan'), ('cliff', '/cliff_front')]:
@@ -100,6 +108,7 @@ class HydroBotDeskController(Node):
     def publish_drive(self):
         cmd = Twist()
         cmd.linear.x, state = self.gate.output(*self.times())
+        cmd.angular.z = self.gate.turn
         self.drive.publish(cmd)
         self.status.publish(String(data=state))
 
