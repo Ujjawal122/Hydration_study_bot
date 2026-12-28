@@ -56,6 +56,10 @@ source install/setup.bash
 
 ## Running the Project
 
+See [Step 7](STEP7.md) for the animated PyQt dashboard, seven-day intake chart and an offline experiment.
+
+See [Step 6](STEP6.md) for offline alarms, quiet hours, focus and break countdowns, and daily SQLite history. Run `python3 tools/history.py` to inspect daily totals.
+
 See [Step 5](STEP5.md) for floor navigation to the chair. The default desk world keeps the [Step 4](STEP4.md) short approach. Both require enable_approach:=true for reminder motion.
 
 See the [Step 3 scale lab](STEP3.md) for bottle controls, noise filtering and the two-sip ROS replay. Use the dashboard or replay tool as the sole weight publisher.
@@ -114,6 +118,8 @@ ros2 run hydro_bot_sim robot_display_node.py
 | `/hydrobot/reminder_state` | `std_msgs/String` | Hydration controller | Dashboard | IDLE, WAIT, APPROACH or STOP |
 | `/hydrobot/display_alert` | `std_msgs/String` | `hydration_study_node` | `robot_display_node`, `speech_io_node` | Hydration & study break alerts |
 | `/hydrobot/hydration_log` | `std_msgs/String` | `hydration_study_node` | `robot_display_node` | Sip volume & remaining water log |
+| `/hydrobot/daily_summary` | `std_msgs/String` | Hydration controller | Dashboard | Daily totals, countdown and quiet status |
+| `/hydrobot/dashboard` | `std_msgs/String` | Hydration controller | Dashboard | JSON snapshot of weekly intake, sip count, timer and quiet mode |
 | `/hydrobot/user_question` | `std_msgs/String` | `robot_display_node`, `speech_io_node` | `ai_study_qa_node`, `robot_display_node` | Study question input |
 | `/hydrobot/ai_answer` | `std_msgs/String` | `ai_study_qa_node` | `robot_display_node`, `speech_io_node` | Groq LLM answer |
 | `/hydrobot/ai_status` | `std_msgs/String` | `ai_study_qa_node` | `robot_display_node` | `IDLE` / `THINKING` / `ERROR` |

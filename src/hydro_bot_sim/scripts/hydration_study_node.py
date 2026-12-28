@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 from collections import deque
+from datetime import datetime
+import math
+import json
+import sqlite3
+from daily_schedule import DailySchedule
 from statistics import median
 import time
 
@@ -78,9 +83,19 @@ class HydrationStudyNode(Node):
         self.wait_sec = self.declare_parameter('reminder_wait_sec', 30).value
         self.snooze_sec = self.declare_parameter('snooze_sec', 300).value
         enabled = self.declare_parameter('enable_approach', False).value
-        if min(self.study_duration_sec, self.hydration_interval_sec, self.wait_sec, self.snooze_sec) <= 0:
+        self.break_duration = self.declare_parameter('break_duration_sec', 300).value
+        if min(self.break_duration, self.study_duration_sec, self.hydration_interval_sec, self.wait_sec, self.snooze_sec) <= 0:
             raise ValueError('All timer intervals must be positive seconds')
 
+        database = self.declare_parameter('history_db', '~/.local/share/hydrobot/history.sqlite3').value
+        path = self.declare_parameter('schedule_file', '').value
+        self.schedule = DailySchedule.load(database, path)
+        self.dashboard_pub = self.create_publisher(String, '/hydrobot/dashboard', 1)
+        self.summary_pub = self.create_publisher(String, '/hydrobot/daily_summary', 1)
+        self.on_break = False
+        self.quiet = False
+        self.snoozed = False
+        self.trip_allowed_at = 0.0
         self.scale = BottleScale()
         self.stable_pub = self.create_publisher(Float32, '/hydrobot/stable_weight_grams', 1)
         self.phase_pub = self.create_publisher(String, '/hydrobot/reminder_state', 1)
@@ -98,7 +113,7 @@ class HydrationStudyNode(Node):
         now = self.seconds()
         self.study_due = now + self.study_duration_sec
         self.deadline = now + self.hydration_interval_sec
-        self.next_report = 0.0
+        self.next_report = time.monotonic() + 1.0  # Allow dashboard discovery on startup.
         # Simulation time schedules reminders. Steady time bounds each movement.
         self.timer = self.create_timer(0.05, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
 
@@ -127,6 +142,7 @@ class HydrationStudyNode(Node):
     def reset(self, delay):
         if self.phase == 'APPROACH':
             self.drive.publish(Twist())
+        self.snoozed = False
         self.deadline = self.seconds() + delay
         self.set_phase('IDLE')
         self.nudge_pub.publish(Bool(data=False))
@@ -134,6 +150,7 @@ class HydrationStudyNode(Node):
     def snooze(self, msg):
         if msg.data and self.phase != 'IDLE':
             self.reset(self.snooze_sec)
+            self.snoozed = True
             self.ui_pub.publish(String(data=f'Water reminder snoozed for {self.snooze_sec} seconds.'))
 
     def weight_callback(self, msg: Float32):
@@ -155,27 +172,81 @@ class HydrationStudyNode(Node):
         remaining = weight - self.scale.TARE
         log_msg = f'Sip logged: {sip:.0f} ml | Remaining: {remaining:.0f} ml'
         self.log_pub.publish(String(data=log_msg))
-        self.ui_pub.publish(String(data=f'Great job! {log_msg}'))
+        try:
+            self.schedule.record_sip(datetime.now().astimezone(), sip, remaining)
+        except sqlite3.Error as exc:
+            self.get_logger().error(f'Sip history write failed: {exc}')
+            self.summary_pub.publish(String(data='History error · sip was not saved'))
+        self.next_report = 0
+        if not self.quiet:
+            self.ui_pub.publish(String(data=f'Great job! {log_msg}'))
         self.get_logger().info(log_msg)
 
     def tick(self):
         now, wall = self.seconds(), time.monotonic()
+        local = datetime.now().astimezone()
+        self.quiet = self.schedule.is_quiet(local)
+        if self.quiet and self.phase != 'IDLE':
+            self.reset(self.hydration_interval_sec)
+
+        messages = []
+        water_message = None
+        if now >= self.study_due:
+            self.on_break = not self.on_break
+            duration = self.break_duration if self.on_break else self.study_duration_sec
+            self.study_due = now + duration
+            messages.append('Study block complete. Take a break.' if self.on_break
+                            else 'Break complete. Time to study.')
+
         if wall >= self.next_report:
             self.phase_pub.publish(String(data=self.phase))
             self.next_report = wall + 1.0
-        if now >= self.study_due:
-            self.study_due = now + self.study_duration_sec
-            self.ui_pub.publish(String(data='Study block complete! Take a 5-minute break.'))
+            try:
+                count, ml = self.schedule.totals(local)
+                for kind, message in self.schedule.due(local):
+                    if kind == 'water':
+                        if self.phase != 'IDLE' or self.snoozed:
+                            continue
+                        self.deadline = now
+                        water_message = message
+                        continue
+                    if kind == 'break':
+                        self.on_break = True
+                        self.study_due = now + self.break_duration
+                    messages.append(message)
+                label = 'Break' if self.on_break else 'Focus'
+                minutes, seconds = divmod(max(0, math.ceil(self.study_due - now)), 60)
+                unit = 'sip' if count == 1 else 'sips'
+                summary = f'Today · {ml:.0f} ml · {count} {unit}    {label} {minutes:02}:{seconds:02}'
+                if self.quiet:
+                    summary += '    Quiet hours'
+                self.summary_pub.publish(String(data=summary))
+                self.dashboard_pub.publish(String(data=json.dumps({
+                    'week': self.schedule.week(local), 'sips': count,
+                    'mode': label, 'remaining_sec': minutes * 60 + seconds,
+                    'quiet': self.quiet,
+                })))
+            except sqlite3.Error as exc:
+                self.get_logger().error(f'Daily schedule unavailable: {exc}')
+
+        if self.quiet:
+            if now >= self.deadline:
+                self.deadline = now + self.hydration_interval_sec
+                self.snoozed = False
+            return
 
         if self.phase == 'IDLE' and now >= self.deadline:
-            self.ui_pub.publish(String(data='Time to drink water. Take a sip or press Snooze.'))
+            self.snoozed = False
+            messages.append(water_message or 'Time to drink water.')
+            messages.append('Take a sip or press Snooze.')
             self.nudge_pub.publish(Bool(data=True))
             self.deadline = now + self.wait_sec
             self.set_phase('WAIT')
-            return
+        if messages:
+            self.ui_pub.publish(String(data=' '.join(dict.fromkeys(messages))))
 
         if self.phase == 'WAIT' and now >= self.deadline:
-            if self.drive is None:
+            if self.drive is None or wall < self.trip_allowed_at:
                 self.stop('Water reminder. Please take a sip or press Snooze.')
                 return
             if self.motion_state != 'IDLE':
@@ -188,6 +259,7 @@ class HydrationStudyNode(Node):
         elif wall - self.motion_at > 0.25 or self.count_publishers('/cmd_vel') != 1:
             self.stop('Approach canceled. Check the controller and command sources.')
         elif self.phase == 'WAIT':
+            self.trip_allowed_at = wall + self.schedule.cooldown
             self.approach_start = wall
             self.approach_sim_start = now
             self.set_phase('APPROACH')
@@ -216,6 +288,7 @@ def main(args=None):
             try:
                 rclpy.spin(node)
             finally:
+                node.schedule.db.close()
                 node.destroy_node()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass

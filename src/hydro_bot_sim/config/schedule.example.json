@@ -1,0 +1,10 @@
+{
+  "quiet_hours": ["22:30", "07:00"],
+  "cooldown_sec": 300,
+  "alarms": [
+    {"at": "09:00", "kind": "water"},
+    {"at": "10:00", "kind": "class", "message": "Robotics class starts in ten minutes."},
+    {"at": "15:30", "kind": "break"},
+    {"at": "22:00", "kind": "bedtime"}
+  ]
+}

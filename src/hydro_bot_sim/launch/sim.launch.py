@@ -26,6 +26,12 @@ def generate_launch_description():
         for name, default, description in options
     ]
     arguments.extend([
+        DeclareLaunchArgument('schedule_file', default_value='',
+                              description='Optional JSON file with local daily alarms'),
+        DeclareLaunchArgument('history_db', default_value='~/.local/share/hydrobot/history.sqlite3',
+                              description='SQLite path or :memory: for temporary runs'),
+        DeclareLaunchArgument('break_duration_sec', default_value='300',
+                              description='Break duration in positive simulation seconds'),
         DeclareLaunchArgument('reminder_wait_sec', default_value='30',
                               description='Seconds to wait before escalating once'),
         DeclareLaunchArgument('snooze_sec', default_value='300',
@@ -116,6 +122,10 @@ def generate_launch_description():
             'room': ParameterValue(room, value_type=bool),
             'enable_approach': ParameterValue(
                 LaunchConfiguration('enable_approach'), value_type=bool),
+            'schedule_file': ParameterValue(LaunchConfiguration('schedule_file'), value_type=str),
+            'history_db': ParameterValue(LaunchConfiguration('history_db'), value_type=str),
+            'break_duration_sec': ParameterValue(
+                LaunchConfiguration('break_duration_sec'), value_type=int),
             'reminder_wait_sec': ParameterValue(
                 LaunchConfiguration('reminder_wait_sec'), value_type=int),
             'snooze_sec': ParameterValue(LaunchConfiguration('snooze_sec'), value_type=int),

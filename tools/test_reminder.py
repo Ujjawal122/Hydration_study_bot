@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src/hydro_bot_sim/scripts'))
+from daily_schedule import DailySchedule
 from hydration_study_node import BottleScale, HydrationStudyNode
 from geometry_msgs.msg import Twist
 from std_msgs.msg import Bool, Float32, String
@@ -30,6 +31,13 @@ class ReminderTest(unittest.TestCase):
         n.seconds = self.sim_time
         n.count_publishers = Mock(return_value=1)
         n.get_logger = Mock()
+        n.schedule = DailySchedule(':memory:', {})
+        self.addCleanup(n.schedule.db.close)
+        n.summary_pub = Mock()
+        n.dashboard_pub = Mock()
+        n.on_break = n.quiet = n.snoozed = False
+        n.break_duration = 300
+        n.trip_allowed_at = 0.
         n.scale = BottleScale()
         n.navigator = None
         n.phase = 'IDLE'
@@ -135,6 +143,33 @@ class ReminderTest(unittest.TestCase):
         self.assertEqual(self.n.phase, 'STOP')
         self.assertEqual(navigator.command.call_count, 2)
         self.assertEqual(self.speeds()[-1], 0.)
+
+    def test_quiet_hours_cancel_active_trip(self):
+        self.tick(12)
+        with patch.object(self.n.schedule, 'is_quiet', return_value=True):
+            self.tick(13)
+            self.tick(50)
+        self.assertEqual(self.speeds(), [0.03, 0.])
+        self.assertEqual(self.n.phase, 'IDLE')
+
+    def test_cooldown_prevents_second_trip(self):
+        self.tick(12)
+        self.n.snooze(Bool(data=True))
+        self.tick(17)
+        self.tick(19)
+        self.assertEqual(self.speeds(), [0.03, 0.])
+        self.assertEqual(self.n.phase, 'STOP')
+
+    def test_overlapping_alarms(self):
+        self.n.reset(1)
+        self.n.next_report = 0
+        with patch.object(self.n.schedule, 'due', return_value=[
+                ('water', 'Drink'), ('class', 'Class'), ('water', 'Drink')]):
+            self.tick(11)
+        self.assertIn('Class Drink', self.alerts.publish.call_args.args[0].data)
+        self.tick(13)
+        self.tick(14)
+        self.assertEqual(self.speeds(), [0.03, 0.])
 
     def test_offline_alert_only(self):
         self.n.drive = None

@@ -9,7 +9,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 
 install(
-  DIRECTORY launch urdf worlds
+  DIRECTORY launch urdf worlds config
   DESTINATION share/${PROJECT_NAME}
 )
 
@@ -23,7 +23,7 @@ install(
   DESTINATION lib/${PROJECT_NAME}
 )
 
-install(FILES scripts/waypoint.py DESTINATION lib/${PROJECT_NAME})
+install(FILES scripts/dashboard_art.py scripts/waypoint.py scripts/daily_schedule.py DESTINATION lib/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
